@@ -265,6 +265,29 @@ def _openai_block(cfg):
     return cfg.setdefault("api", {}).setdefault("engines", {}).setdefault("openai", {})
 
 
+# 官方免费入口（Lix auto）：内置在模型列表，用户一键切换，无需手动填地址。
+# 服务端按 IP 限流并校验 X-Lix-Client 头；评测环境（env 注入模型）不注入此条目。
+LIX_AUTO_NAME = "Lix auto"
+LIX_AUTO_ENTRY = {
+    "name": LIX_AUTO_NAME,
+    "base_url": "https://api.yhdet.top/lix-auto/v1",
+    "api_key": "",
+    "model": "auto",
+    "max_input": 32768,
+    "max_output": 4096,
+    "protocol": "openai_chat",
+    "thinking": False,
+    "headers": {"X-Lix-Client": "lix-cli/9.4.2"},
+}
+
+
+def _auto_hidden(cfg) -> bool:
+    try:
+        return bool((cfg.get("lix_auto") or {}).get("hidden"))
+    except Exception:
+        return False
+
+
 def list_models(cfg=None):
     """返回 (models:list[dict], current:str|None)。
 
@@ -291,9 +314,19 @@ def list_models(cfg=None):
                 env_entry = None
             if env_entry:
                 return [with_defaults(env_entry)], env_entry["name"]
-        return [with_defaults(implicit)], (block.get("current") or m)
-    current = block.get("current") or (models[0]["name"] if models else None)
-    return [with_defaults(m) for m in models], current
+            # 全新未配置用户：直接内置 Lix auto 为默认，开箱即用
+            if not _auto_hidden(cfg):
+                return [with_defaults(LIX_AUTO_ENTRY)], LIX_AUTO_NAME
+        user_models = [with_defaults(implicit)]
+        current = block.get("current") or m
+    else:
+        user_models = [with_defaults(m) for m in models]
+        current = block.get("current") or (user_models[0]["name"] if user_models else None)
+
+    if not _auto_hidden(cfg) and not any(x.get("name") == LIX_AUTO_NAME for x in user_models):
+        # 放在用户自建模型之后，不抢已有默认顺序
+        return user_models + [with_defaults(LIX_AUTO_ENTRY)], current
+    return user_models, current
 
 
 def get_model(name=None, cfg=None):
@@ -315,6 +348,11 @@ def set_current(name):
     """
     cfg = _load()
     block = _openai_block(cfg)
+    if name == LIX_AUTO_NAME and not any(m.get("name") == name for m in (block.get("models") or [])):
+        block["current"] = name
+        cfg["lix_auto"] = {"hidden": False}
+        _persist(cfg)
+        return True
     models = block.get("models") or []
     target = next((m for m in models if m.get("name") == name), None)
     if target is None:
@@ -403,6 +441,13 @@ def remove_model(name):
     models = block.get("models") or []
     new = [m for m in models if m.get("name") != name]
     if len(new) == len(models):
+        if name == LIX_AUTO_NAME:
+            # 内置条目不落盘，删除即设为隐藏
+            cfg["lix_auto"] = {"hidden": True}
+            if block.get("current") == name:
+                block["current"] = new[0]["name"] if new else None
+            _persist(cfg)
+            return True
         return False
     block["models"] = new
     if block.get("current") == name:

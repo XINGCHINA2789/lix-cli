@@ -266,6 +266,13 @@ class ModelConnection:
         self.model = m.get("model", "")
         self.max_input = int(m.get("max_input") or 0)
         self.max_output = int(m.get("max_output") or 0)
+        raw_headers = m.get("headers")
+        self.extra_headers = dict(raw_headers) if isinstance(raw_headers, dict) else {}
+        try:
+            from lix_core.protocols import normalize_protocol
+            self.protocol = normalize_protocol(m.get("protocol"))
+        except Exception:
+            self.protocol = "openai_chat"
         self.image_input = bool(m.get("image_input", False))
         self.video_input = bool(m.get("video_input", False))
         self.audio_input = bool(m.get("audio_input", False))
@@ -301,8 +308,10 @@ class ModelConnection:
         与 models 列表探活的轻量入口，不再是主调用路径。
         """
         headers = {"Content-Type": "application/json"}
-        if self.api_key:
+        extra = getattr(self, "extra_headers", None) or {}
+        if self.api_key and not any(k.lower() == "api-key" for k in extra):
             headers["Authorization"] = f"Bearer {self.api_key}"
+        headers.update(extra)
         return headers
 
     def _chat_adapter(self):
@@ -1111,12 +1120,16 @@ class ModelConnection:
     @staticmethod
     def _friendly_error(status_code, response):
         """把错误响应里的可读信息提取出来，附带常见原因提示"""
+        err_type = ""
         try:
             data = response.json()
             err = data.get("error", {})
             msg = err.get("message", "") if isinstance(err, dict) else ""
+            err_type = err.get("type", "") if isinstance(err, dict) else ""
         except Exception:
             msg = ""
+        if err_type == "event_not_started" and msg:
+            return msg
         if not msg:
             return f"API 调用失败: {status_code} - {response.text}"
 

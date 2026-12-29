@@ -4,6 +4,17 @@
 
 ---
 
+## v9.4.2 (2026-12-29) — 内置官方免费入口 Lix auto（元旦活动）
+
+- **模型列表内置 `Lix auto`**：`/model` 或 TUI `/model` 选择器可直接切换，无需手动填写 base_url 或 API Key；全新未配置模型时默认选中 `Lix auto`，开箱即用
+- **官方活动网关**：内置地址指向官方免费活动入口，客户端自动附带 `X-Lix-Client` 标识头；活动未到开始时间时界面直接显示「未到活动时间」及开启时间，到点由服务端自动开放
+- **切换模型修复**：`set_registry_model` 现在同步刷新 `extra_headers` 与 `protocol`（此前切换后自定义请求头与协议类型不更新）
+- **删除内置条目**：对 `Lix auto` 执行删除改为本地隐藏（写入 `lix_auto.hidden`），可随时恢复；环境变量注入模型的评测模式不注入内置入口
+
+> 注：本次发布不改动 `deploy/frontierharness`，FrontierHarness Eval / Arena 评测仍沿用 v9.4.0 部署包。
+
+---
+
 ## v9.4.1 (2026-12-26) — Bridge 取消语义修复
 
 修复手机端通过 Lix Bridge 点击「停止」时可能收到上一轮回答的问题：
