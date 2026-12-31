@@ -257,7 +257,15 @@ def test_headless_api_failure_exit_code(sandbox, monkeypatch):
 
 
 def test_headless_unconfigured_model_exit_code(sandbox, monkeypatch):
-    """空配置（无 env 模型、无 config 模型）→ 隐式模型缺 base_url → 退出码 1。"""
+    """空配置（无 env 模型、无 config 模型、注册表也为空）→ 缺 base_url → 退出码 1。
+
+    注意：v9.4.2 起空配置会默认选中内置 Lix auto（有真实线上 base_url），
+    若不打桩注册表，这条单测会在 safe_mode='off' 下真调线上模型并在本仓库执行 shell 命令！
+    """
+    from lix_core import model_registry
+    fake_entry = {"name": "offline-empty", "model": "offline-empty", "base_url": "", "api_key": "stub"}
+    monkeypatch.setattr(model_registry, "list_models", lambda *a, **k: ([fake_entry], "offline-empty"), raising=False)
+    monkeypatch.setattr(model_registry, "get_model", lambda *a, **k: fake_entry, raising=False)
     for k in ("LIX_BASE_URL", "LIX_MODEL", "LIX_API_KEY",
               "OPENAI_BASE_URL", "OPENAI_MODEL", "OPENAI_API_KEY"):
         monkeypatch.delenv(k, raising=False)
@@ -437,3 +445,26 @@ def test_logger_writes_to_file(sandbox, monkeypatch):
         # 恢复成默认数据目录，避免 handler 挂在会被清理的 tmp_path 上
         monkeypatch.delenv("LIX_DATA_DIR", raising=False)
         config._setup_logging()
+
+
+def test_headless_question_then_continues_to_deliver(sandbox, monkeypatch):
+    """非交互端到端：模型先抛问句想收工 → Lix 自动让它按假设继续做 → FC 写文件 → 交付退出码 0。"""
+    target = sandbox / "auto.txt"
+    srv = _FakeOpenAI([
+        _text_response("有两个文件都可能需要修改，你想让我改哪一个？"),
+        _fc_response([("call_q1", "file_manager",
+                       {"operation": "write", "path": str(target), "content": "done by assumption"})]),
+        _text_response("已完成：按最合理假设写入 auto.txt，已验证内容。"),
+    ])
+    try:
+        _set_env_model(monkeypatch, srv.base_url)
+        cli = _make_cli()
+        code = cli.run_headless("把默认配置写进 auto.txt", safe_mode="off")
+    finally:
+        srv.close()
+
+    assert code == 0
+    assert target.read_text(encoding="utf-8") == "done by assumption"
+    assert len(srv.requests) == 3, "问句收尾应触发一次续跑，加工具轮与收尾共 3 次请求"
+    cont_msgs = [m for m in srv.requests[1].get("messages", []) if m.get("role") == "user"]
+    assert cont_msgs and "非交互执行模式" in str(cont_msgs[-1].get("content"))

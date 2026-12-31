@@ -106,6 +106,11 @@ TOOL_POLICY = {
                      "sample", "schema"],
         "write_ops": ["merge"],
     },
+    "office_tools": {
+        "default": TIER_WRITE,
+        "read_ops": ["read", "stats", "query"],
+        "write_ops": ["write", "export"],
+    },
     "markdown_tool": {
         "default": TIER_WRITE,
         "read_ops": ["toc", "headings", "stats", "table", "checklist", "links", "images",
@@ -218,6 +223,7 @@ PLAN_WRITE_RULES = {
                   "branch -d", "branch -D", "remote add", "remote set", "amend"],
     "file_manager": ["write", "delete", "move", "copy", "rename", "mkdir", "rm",
                      "create", "save", "touch"],
+    "office_tools": ["write", "export"],
     "sub_agent": ["run", "dispatch", "execute", "spawn", "create", "new", "task", "assign"],
     "auto_engineer": ["run", "test", "build", "fix", "format", "apply", "generate",
                       "scaffold", "create", "refactor", "exec"],

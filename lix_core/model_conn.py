@@ -189,8 +189,8 @@ class ModelConnection:
         if isinstance(levels, str):
             levels = [x.strip() for x in levels.replace("，", ",").split(",") if x.strip()]
         self.thinking_levels = [str(x) for x in levels]
-        self.thinking_level = str(entry.get("thinking_default") or
-                                 (self.thinking_levels[0] if self.thinking_levels else ""))
+        # thinking_default 为空 = 不显式下发 reasoning_effort（不拿首个挡位强塞），交给模型/服务端自主决定
+        self.thinking_level = str(entry.get("thinking_default") or "")
         self.thinking_on = True     # 未登记挡位时用这个开关控制是否思考
         self.thinking_map = _as_thinking_map(entry, self.thinking_levels)
 
@@ -281,8 +281,7 @@ class ModelConnection:
         if isinstance(levels, str):
             levels = [x.strip() for x in levels.replace("，", ",").split(",") if x.strip()]
         self.thinking_levels = [str(x) for x in levels]
-        self.thinking_level = str(m.get("thinking_default") or
-                                 (self.thinking_levels[0] if self.thinking_levels else ""))
+        self.thinking_level = str(m.get("thinking_default") or "")
         self.thinking_on = True
         self.thinking_map = _as_thinking_map(m, self.thinking_levels)
         model_registry.set_current(name)

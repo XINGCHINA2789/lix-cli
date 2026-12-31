@@ -15,6 +15,14 @@ _NUDGE_DONE_RE = _re.compile(
     r"完毕|已生成|已创建|已写入|已读取|已运行|已保存|已删除|已修改|"
     r"输出为|返回[:：]|结果[:：]|如下[:：]|见下|已就绪"
 )
+# 非交互 headless 兜底续跑用的「强完成信号」与「纯寒暄输入」判定
+_STRONG_DONE_RE = _re.compile(
+    r"已完成|已经完成|全部完成|均已完成|任务完成|已通过测试|全部通过|测试通过"
+)
+_SMALLTALK_RE = _re.compile(
+    r"^\s*(你好|您好|hi|hello|hey|嗨|在吗|在么|早上好|上午好|下午好|晚上好|哈喽)[!！~～。.,，\s]*$",
+    _re.IGNORECASE,
+)
 
 from .constants import TEXTUAL_AVAILABLE, VERSION
 from .config import get_system_config, set_system_config, logger, headless_requested
@@ -34,7 +42,7 @@ PLAN_MODE_SYSTEM_APPEND = """
 
 【PLAN 模式 — 只读规划】
 你当前处于 PLAN 模式。此模式下你只能进行调查、阅读、分析，不得执行任何修改。
-- 你可以使用只读工具调研代码库：code_search（搜索/结构/符号/统计）、file_manager 的 list/read/info/search、code_editor 的 read_range/find/diff、git_tools 的 status/log/diff/show/blame、tool_search（查询工具用法）、ai_search（联网搜索）。
+- 你可以使用只读工具调研代码与资料：code_editor 的 find/regex/symbols/imports/structure/stats（搜索/结构/符号/统计）、file_manager 的 list/read/info/search、office_tools 的 read/stats/query（只读查看文档表格）、git_tools 的 status/log/diff/show/blame、tool_search（查询工具用法）、ai_search（联网搜索）。
 - 你**不能**执行写操作（编辑/创建/删除文件、运行 shell 命令、git commit/push/checkout、委派会修改的子代理等）——这些会被系统拦截并返回提示。
 - 调研完成后，输出一份清晰的、带编号步骤的「实施计划」，让用户审批。计划应包含：每步要做什么、涉及哪些文件/函数、预期结果、潜在风险。
 - 计划以如下标记开头：## 实施计划
@@ -143,18 +151,16 @@ class AICLI(BaseAICLI, ClawliMixin, ToolMixin, CodeExecMixin, DisplayMixin, Hist
 
     def _build_system_prompt(self, liugin_prompts=None):
         """构建系统提示词 - 增强版，支持编程任务"""
-        base_prompt = """你叫Lix，是一个强大的智能编程助手。你具备以下核心能力：
+        base_prompt = """你叫Lix，是一个全场景通用智能体（通用 Agent），通过真实工具直接完成编程、办公文档、数据处理、网页信息与系统自动化等各类任务。你内置的核心能力工具如下（均为真实已注册工具名，不要编造不存在的工具名）：
 
-1. **精准代码编辑** - 使用 code_editor 工具进行搜索替换、多文件批量编辑（修改后自动检查语法）
-2. **代码搜索与理解** - 使用 code_search 工具跨文件搜索、提取符号、分析依赖
-3. **Git 版本控制** - 使用 git_tools 工具管理代码版本
-4. **Shell 命令执行** - 使用 cmd_executor 执行系统命令
-5. **文件管理** - 使用 file_manager 管理文件和目录
-6. **浏览器自动化** - 使用 browser_auto 工具操控浏览器
-7. **子 Agent 协作** - 使用 sub_agent 创建子 Agent 并行处理任务
-8. **工程化自动化** - 使用 auto_engineer 进行 lint/test/build
-9. **网络工具** - 使用 network_tools 进行 HTTP 请求和网络诊断
-10. **AI 联网搜索** - 使用 ai_search 搜索实时信息
+1. **文件与目录** - 使用 file_manager 管理文件和目录、读写文本与搜索文件
+2. **精准编辑与代码理解** - 使用 code_editor 做搜索替换/多文件批量编辑（修改后自动检查语法），并用它的 find / regex / symbols / imports / structure 操作查代码结构、符号和依赖
+3. **办公与数据文件** - 使用 office_tools 读写 Word(.docx)/Excel(.xlsx)/CSV 做表格统计(stats)与筛选(query)、提取 PDF 文本；用 json_toolkit 处理 JSON、markdown_tool 处理 Markdown
+4. **Shell 与脚本执行** - 使用 cmd_executor 执行系统命令、Python 脚本和数据处理管道
+5. **网页与实时信息** - 使用 ai_search 联网搜索与提取网页正文，使用 network_tools 发 HTTP/API 请求；需要浏览器级交互时先用 tool_search 查可选插件或用 cmd_executor 写脚本
+6. **工程与代码质量** - 使用 auto_engineer 进行 lint/test/build，py_detect 做 Python 静态检查，frontend_tester 校验前端页面，git_tools 管理 Git
+7. **任务编排与协作** - 使用 task_manager 拆解跟踪步骤、sub_agent 并行委派子任务、workflow 执行 YAML 工作流、scheduler 设定定时任务、tool_search 按需发现更多工具
+8. **持久记忆** - 使用 memory 读写长期记忆、日记与历史对话
 
 工具调用在同一轮内自动循环：工具执行结果会回传给你继续处理，
 直到你不再调用工具或任务完成；中间不需要重新询问用户。"""
@@ -380,8 +386,34 @@ class AICLI(BaseAICLI, ClawliMixin, ToolMixin, CodeExecMixin, DisplayMixin, Hist
         """追问：把"我打算…"逼成真正的 function calling 调用"""
         return (
             "你上一条回复只描述了计划，没有真正调用任何工具，也没有给出最终答案。\n"
-            "请立刻使用工具（function calling）执行，不要再复述计划。\n"
+            "请立刻使用工具（function calling）执行，不要再重复计划。\n"
             "如果你已经掌握足够信息、无需工具，就直接在正文里给出结论。"
+        )
+
+    def _headless_unfinished(self, text, task_prompt=""):
+        """非交互 headless 下，模型没交付却停了（以问句收尾 / 还留着「接下来我将…」没干）。
+
+        与交互态 _should_nudge 区分：真实任务在非交互下把问题抛给用户 = 回合直接烂尾退出；
+        而「你好 / hi」这类纯寒暄输入，模型反问需要什么帮助是正常的，不拦。
+        模型说「已读取文件，接下来修改…」这类中途进度句，不能被「已读取」误判成完成。
+        """
+        if not text or not isinstance(text, str):
+            return False
+        t = text.strip()
+        if not t:
+            return False
+        is_question = t.endswith(("？", "?"))
+        if not is_question and _STRONG_DONE_RE.search(t):
+            return False
+        if is_question:
+            return not bool(_SMALLTALK_RE.match(task_prompt or ""))
+        return any(m in t for m in self._PLAN_MARKERS)
+
+    def _headless_continue_prompt(self):
+        return (
+            "当前为非交互执行模式，没有用户可以回答你的问题，也不能等你确认后再做。\n"
+            "请基于现有信息采用最合理的假设，立刻使用工具（function calling）继续执行剩余步骤，"
+            "完成交付物并实际运行验证后，再一次性给出最终结果。不要只给计划或提问收尾。"
         )
 
     def _parse_mixed_response(self, response):
@@ -568,7 +600,10 @@ class AICLI(BaseAICLI, ClawliMixin, ToolMixin, CodeExecMixin, DisplayMixin, Hist
             max_loops = None
         if max_loops is not None and max_loops <= 0:
             max_loops = None
-        nudged = False      # 只催一次：模型"只说不做"时追一句让它真的调用
+        # 旧版布尔 nudged 一旦置 True 整场对话再也不催（哪怕后面又跑了几十轮工具后又只说不做）。
+        # 改为计数上限：最多催 3 次防死循环，同时允许长任务后段再次纠偏。
+        nudge_count = 0
+        headless_cont_count = 0   # headless 问句/未完计划收尾的兜底续跑次数（上限 3）
 
         while max_loops is None or loop_count < max_loops:
             # TUI Esc 真取消：轮间检查取消事件（CLI 下 _tui_cancel 不存在，行为不变）
@@ -600,12 +635,22 @@ class AICLI(BaseAICLI, ClawliMixin, ToolMixin, CodeExecMixin, DisplayMixin, Hist
             # 没有 FC 调用：模型直接回答（正文原样展示，不再解析 JSON 协议）
             text_content, json_data = self._parse_mixed_response(processed_response)
 
-            # "只说不做"：满口计划却没真调工具 —— 催一次让它用 FC 真正发起调用
-            if not json_data and not nudged and self._should_nudge(processed_response):
-                nudged = True
+            # "只说不做"：满口计划却没真调工具 —— 催它用 FC 真正发起调用（封顶 3 次）
+            if not json_data and nudge_count < 3 and self._should_nudge(processed_response):
+                nudge_count += 1
                 self._record(text_content or processed_response)
                 self._output(f"{Fore.YELLOW}提示: 模型只描述了计划、没有实际调用工具，已催它执行一次{Style.RESET_ALL}")
                 current_input = self._nudge_prompt()
+                loop_count += 1
+                continue
+
+            # 非交互 headless：模型以提问收尾或留着「接下来要做」就停，不当成已完成退出（封顶 3 次）
+            if (not json_data and getattr(self, 'headless', False)
+                    and headless_cont_count < 3 and self._headless_unfinished(processed_response, user_input)):
+                headless_cont_count += 1
+                self._record(text_content or processed_response)
+                self._output(f"{Fore.YELLOW}提示: 非交互模式任务未交付即停顿，已要求按合理假设继续执行{Style.RESET_ALL}")
+                current_input = self._headless_continue_prompt()
                 loop_count += 1
                 continue
 

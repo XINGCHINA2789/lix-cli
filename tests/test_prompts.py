@@ -18,13 +18,13 @@ def _prompt(liugin=None):
 
 def test_rules_present_and_first():
     p = _prompt()
-    assert p.startswith("你是我的施工方"), "规则必须排在系统提示最前"
+    assert p.startswith("你是 Lix"), "通用智能体规则必须排在系统提示最前"
     assert p.count("【三条铁律】") == 1
 
 
 def test_rules_survive_liugin_branch():
     p = _prompt("插件提示词占位")
-    assert p.startswith("你是我的施工方")
+    assert p.startswith("你是 Lix")
     assert p.count("【三条铁律】") == 1
     assert "插件提示词占位" in p
     assert "你叫Lix" in p
@@ -32,13 +32,43 @@ def test_rules_survive_liugin_branch():
 
 def test_rules_content_key_lines():
     for line in (
-        "1. 不猜：缺信息就问，一次最多 3 个问题，问完就停下等回答。",
+        "1. 不卡壳：只有缺了对方才知道的关键信息、或操作不可逆且高风险时才提问（一次最多 3 个）。",
         "2. 不吹：不说\"已完成\"\"应该可以\"\"基本没问题\"\"大致符合预期\"。",
         "3. 不超范围：一次只做我要求的那件事。不许\"顺便优化\"\"顺手重构\"。",
-        "2. 计划：列 3–7 步，每步给一个可验证的完成标志。",
+        "简单任务一次思考直接出",
+        "长任务分步去做",
+        "互不依赖的读取与搜索调用放在同一轮一起发出",
+        "【验收契约】",
         "宁可交一个诚实的半成品，也不要交一个看起来能跑、其实是空壳的东西。",
     ):
         assert line in AGENT_RULES
+
+
+def test_no_restate_and_autonomous_thinking():
+    assert "复述" not in AGENT_RULES
+    assert "四步流程" not in AGENT_RULES
+    assert "要不要长思考由你自己决定" in AGENT_RULES
+    p = _prompt()
+    assert "要不要长思考由你自己决定" in p
+
+
+def test_short_task_brakes_removed():
+    """短任务刹车词必须移除：问完停工等确认、不许假设先做、强制先列 3-7 步计划、一次只做一步。"""
+    for bad in ("问完就停下等回答", '不许"假设一下先做"', "列 3–7 步", "一次只做一步"):
+        assert bad not in AGENT_RULES, bad
+
+
+def test_general_agent_prompt_and_no_ghost_tools():
+    """通用 Agent 提示词列出真实工具组，不再把幽灵/未安装工具当默认内置工具教模型调用。"""
+    p = _prompt()
+    for real_tool in ("file_manager", "code_editor", "office_tools", "cmd_executor",
+                      "ai_search", "network_tools", "task_manager", "sub_agent",
+                      "tool_search", "memory", "json_toolkit", "markdown_tool"):
+        assert real_tool in p, real_tool
+    assert "通用" in p
+    # 旧版把已合并的 code_search 和未默认安装的 browser_auto 写进核心工具列表误导调用
+    assert "code_search" not in p
+    assert "browser_auto" not in p
 
 
 # ── 运行环境注入（旧提示词里没有 cwd / 日期 / OS，模型只能猜路径）──

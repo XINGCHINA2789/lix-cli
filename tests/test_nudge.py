@@ -64,7 +64,8 @@ class _Stub:
 
 
 for _name in ("process_conversation", "_parse_mixed_response", "_extract_last_action_json",
-              "_loads_json", "_should_nudge", "_nudge_prompt", "_dispatch_round",
+              "_loads_json", "_should_nudge", "_nudge_prompt", "_headless_unfinished",
+              "_headless_continue_prompt", "_dispatch_round",
               "_dispatch_dict_primary", "_dispatch_dict_fallback", "_process_code_blocks",
               "process_thinking_response", "_process_content_with_thinking"):
     setattr(_Stub, _name, getattr(cli_core.AICLI, _name))
@@ -145,4 +146,39 @@ def test_nudge_still_fires_for_real_plan():
         "接下来用 cmd_executor 跑一下测试。",
     ):
         assert s._should_nudge(text) is True, text
+
+
+def test_headless_unfinished_detection():
+    s = _Stub([])
+    assert s._headless_unfinished("请问需要我修改哪个文件？", "修改配置") is True
+    assert s._headless_unfinished("已读取 config.py，接下来我将修改配置项。", "修改配置") is True
+    assert s._headless_unfinished("我先用 code_editor 看结构，然后再改", "修改配置") is True
+    assert s._headless_unfinished("你好！有什么我可以帮你的吗？", "你好") is False
+    assert s._headless_unfinished("已完成：hello.txt 已写入。", "写文件") is False
+    assert s._headless_unfinished("写操作被安全策略拒绝。", "写文件") is False
+    assert s._headless_unfinished("", "写文件") is False
+
+
+def test_headless_question_does_not_end_turn_early():
+    s = _Stub(["请问要我改哪个文件？", "已完成：已按默认配置改好并测试通过。"])
+    s.headless = True
+    s.process_conversation("修改配置")
+    assert sum(1 for o in s.outputs if "非交互模式任务未交付即停顿" in o) == 1, "应只续跑一次，交付后不再催"
+    last = s.shared_conversation_history[-1]["content"]
+    assert "已完成" in last
+
+
+def test_headless_respects_interactive_flag_off():
+    """非 headless（交互模式）问句属于正常澄清，不能自动续跑打扰用户。"""
+    s = _Stub(["需要我调用 code_editor 修改吗？"])
+    s.headless = False
+    s.process_conversation("看下文件")
+    assert not any("非交互模式任务未交付即停顿" in o for o in s.outputs)
+
+
+def test_nudge_budget_bounded_and_recovers():
+    """连续只说不做时最多催 3 次后正常收尾退出，绝不无限循环。"""
+    s = _Stub(["我将调用 code_editor 修改文件。"] * 20)
+    s.process_conversation("改代码")
+    assert sum(1 for o in s.outputs if "只描述了计划" in o) == 3
     
